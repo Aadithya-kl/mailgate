@@ -77,12 +77,21 @@ function parseSinceParam(raw: string | null): string | null {
   return d.toISOString();
 }
 
+// ?limit= for message lists: a whole number from 1 to 100, 50 when missing or not a number. SQLite (D1) rejects a
+// fractional LIMIT with "datatype mismatch", so a value like 2.5 is truncated rather than passed through.
+function parseLimitParam(raw: string | null): number {
+  if (!raw || !raw.trim()) return 50;
+  const n = Number(raw.trim());
+  if (!Number.isFinite(n)) return 50;
+  return Math.min(Math.max(Math.trunc(n), 1), 100);
+}
+
 async function fetchInboxMessages(
   env: Env,
   email: string,
   options: { limit?: number; since?: string | null; sender?: string | null } = {}
 ): Promise<MessageSummary[]> {
-  const safeLimit = Math.min(Math.max(options.limit ?? 50, 1), 100);
+  const safeLimit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 100);
   const conditions = ['recipient_email = ?1'];
   const bindings: unknown[] = [email];
 
@@ -277,12 +286,12 @@ export async function handlePublicApi(
     const auth = await authorizeInboxAccess(request, env, email);
     if (!auth.ok) return auth.response;
 
-    const limit = Number(url.searchParams.get('limit') || 50);
+    const limit = parseLimitParam(url.searchParams.get('limit'));
     const since = parseSinceParam(url.searchParams.get('since'));
     const sender = (url.searchParams.get('sender') || '').trim() || null;
 
     const messages = await fetchInboxMessages(env, auth.inbox.email_address.toLowerCase(), {
-      limit: Number.isFinite(limit) ? limit : 50,
+      limit,
       since,
       sender,
     });
